@@ -98,6 +98,16 @@ cd sure/models/<model_name>
 
 Relative `.venv/bin/python` from the repo root is invalid because it either points at the wrong environment or fails before testing the model.
 
+### Search boundaries in every unit
+
+These rules also apply during environment repair, validation, and packaging:
+
+- Resolve the target with `realpath` before searching. Start with the current model's `model_input_resolved.json`, model directory, handoff, or current run artifact; never search the repository root, `sure/`, all models, all runs, or shared mount roots.
+- For code, use `rg` with an explicit narrow directory and a bash tool `timeout` between 1 and 60 seconds. Keep searches separate from long builds/downloads. Recursive `grep` is rejected, including when piped to `head` or `grep -v`: those filters limit output, not traversal. Do not disable ignore rules, include hidden trees, or follow symlinks.
+- Do not scan global caches, virtual environments, `node_modules`, or Git internals. Use `stat` for known file sizes and `df` for free space; a `du -sh` cache walk still visits every entry. Narrow `du` diagnostics require a tool timeout of at most 60 seconds. `find` requires an explicit narrow path and `-maxdepth` of at most 6; also give it a short tool timeout.
+- Locate harness helpers under `sure/skills/sure_onboard/scripts/`, prediction payload handling in `sure/runtime/prediction_payload.py`, and runtime metadata under `sure/runtime/harness/`. In `package_container`, use `scripts/describe_harness_runtime.py` rather than searching for runtime environment variable names throughout the repository.
+- After a search times out or is interrupted, narrow the target or read the exact file. Do not retry the same scan with a different output filter, a longer timeout, another shell, or an inline Python traversal.
+
 ### Local-first discovery
 
 `discover` is agent-research-first, but it must be bounded and model-local-first:

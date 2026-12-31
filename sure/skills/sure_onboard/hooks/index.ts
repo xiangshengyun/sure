@@ -40,6 +40,7 @@ import {
 	retryExhausted,
 	runBackend,
 } from "./checkpoints.ts";
+import { searchCommandProblem } from "./search-guard.ts";
 import { FIRST_UNIT, findUnit, LAST_UNIT, TOTAL_UNITS, type Unit } from "./state-machine.ts";
 import { validateProduces } from "./validate.ts";
 
@@ -254,7 +255,7 @@ function discoverRuntimeProbe(command: string): string | undefined {
 	return undefined;
 }
 
-function boundedDiscoverRepair(ctx: SureHookContext, target: string): string {
+function boundedSearchRepair(ctx: SureHookContext, target: string, unitId: string): string {
 	const resolved = readArtifact(ctx, "model_input_resolved.json");
 	const modelDir = isRecord(resolved) && typeof resolved.model_dir === "string" ? resolved.model_dir : undefined;
 	const source = isRecord(resolved) && isRecord(resolved.source) ? resolved.source : {};
@@ -265,7 +266,7 @@ function boundedDiscoverRepair(ctx: SureHookContext, target: string): string {
 		boundedPaths.length > 0
 			? `Use bounded paths instead: ${boundedPaths.join(", ")}.`
 			: "Read model_input_resolved.json first, then derive a bounded path from model_dir, handoff artifacts, or weights.local_path.";
-	return `Blocked unbounded discover search rooted at "${target}". ${pathHint} Do not search filesystem roots during /sure_onboard discover.`;
+	return `Blocked unbounded ${unitId} search rooted at "${target}". ${pathHint} Do not search filesystem roots during /sure_onboard ${unitId}.`;
 }
 
 function heavyDiscoverRepair(operation: string): string {
@@ -729,27 +730,49 @@ export function preToolCall(ctx: SureHookContext): SureHookResult {
 			};
 		}
 	}
-	if (currentUnit?.id === "discover") {
+	// Search scope applies to every unit, including environment repair and packaging.
+	{
 		const target = unboundedFilesystemSearchTarget(command);
 		if (target) {
-			const repair = boundedDiscoverRepair(ctx, target);
+			const unitId = currentUnit?.id ?? "onboard";
+			const repair = boundedSearchRepair(ctx, target, unitId);
 			return {
 				ok: false,
 				repair,
 				state_patch: {
-					phase: phaseFor(currentUnit, "blocked"),
-					message: "Blocked unbounded discover search.",
+					phase: phaseFor(currentUnit ?? FIRST_UNIT, "blocked"),
+					message: `Blocked unbounded ${unitId} search.`,
 					counters: countersFor(checkpoint.data, 1),
 					diagnostics: [
 						{
 							severity: "error",
-							message: `Unbounded filesystem search is not allowed during discover: find ${target}`,
+							message: `Unbounded filesystem search is not allowed during ${unitId}: find ${target}`,
 							repair,
 						},
 					],
 				},
 			};
 		}
+	}
+	const searchProblem = searchCommandProblem(command, {
+		cwd: ctx.cwd,
+		repositoryRoot: resolve(ctx.packageDir, "../../.."),
+		timeout: input.timeout,
+	});
+	if (searchProblem) {
+		const repair = `${searchProblem} Read model_input_resolved.json for this model's paths. For harness code, search ${ctx.packageDir}/scripts or ${resolve(ctx.packageDir, "../../runtime/harness")} with rg and tool timeout=60. For container runtime metadata, run scripts/describe_harness_runtime.py from the skill package. Use stat for a known file or df for free space instead of scanning global caches.`;
+		return {
+			ok: false,
+			repair,
+			state_patch: {
+				phase: phaseFor(currentUnit ?? FIRST_UNIT, "blocked"),
+				message: "Blocked unbounded onboard search.",
+				counters: countersFor(checkpoint.data, 1),
+				diagnostics: [{ severity: "error", message: searchProblem, repair }],
+			},
+		};
+	}
+	if (currentUnit?.id === "discover") {
 		const heavyOperation = discoverHeavyOperation(command);
 		if (heavyOperation) {
 			const repair = heavyDiscoverRepair(heavyOperation);

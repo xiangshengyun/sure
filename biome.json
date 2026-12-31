@@ -31,12 +31,15 @@
 			"packages/*/*.ts",
 			"scripts/**/*.ts",
 			"sure/**/*.ts",
-			"!sure/external/**/*",
+			"!!sure/external",
 			"!**/node_modules/**/*",
 			"!**/test-sessions.ts",
 			"!**/*.generated.ts",
 			"!**/*.models.ts",
 			"!packages/mom/data/**/*",
+			"!!.sure",
+			"!!sure/models",
+			"!!sure/.runtime",
 			"!!**/node_modules"
 		]
 	}
